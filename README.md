@@ -4,7 +4,7 @@ Three tools for the Rug-Rel SBU-2 bid process:
 
 0. **`shortlist.py`** screens BidAssist alert exports and separates the few real power supply tenders from the keyword noise.
 
-1. **`triage.py`** turns one bid email and its documents (RFQ PDFs, compliance and price sheets) into a one-page assessment card, so Mahadevan can decide Go / No-go / Ask in minutes.
+1. **`triage.py`** turns one bid email and its documents (RFQ PDFs, compliance and price sheets) into a one-page assessment card, so Mahadevan can decide Go / No-go / Ask in minutes. For tenders the summary rates strong or possible, the reply pack starts building in the background straight away.
 2. **`draft.py`** turns an approved bid into editable response documents (technical compliance, buyer's compliance form, price sheet, declarations, pre-bid queries, checklist). Everything a person must decide or supply is a highlighted `[[placeholder]]`.
 
 How it all fits together (flowchart): open [docs/architecture.html](docs/architecture.html) in a browser.

@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("path", help="Outlook .msg, .eml, or a folder with email.txt and attachments")
     parser.add_argument("--provider", default="claude", choices=["claude", "gemini"])
     parser.add_argument("--model", help=f"default: {DEFAULT_MODEL} (claude) or {DEFAULT_GEMINI_MODEL} (gemini)")
-    parser.add_argument("--effort", default=DEFAULT_EFFORT, choices=["low", "medium", "high", "xhigh", "max"])
+    parser.add_argument("--effort", default=None, choices=["low", "medium", "high", "xhigh", "max"])
     parser.add_argument("--out", default="out", help="Output base directory (default: out)")
     args = parser.parse_args(argv)
 
@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def run_triage(path, *, provider: str = "claude", model: str | None = None, effort: str = DEFAULT_EFFORT,
+def run_triage(path, *, provider: str = "claude", model: str | None = None, effort: str | None = None,
                out_base: Path = Path("out"), out_dir: Path | None = None, on_progress=None) -> Path:
     """Assess one bid and write card.md, card.html and assessment.json; returns the card folder."""
     bid = load_bid(path)
@@ -54,6 +54,8 @@ def run_triage(path, *, provider: str = "claude", model: str | None = None, effo
     gemini = provider == "gemini"
     run = analyze_gemini if gemini else analyze
     model = model or (DEFAULT_GEMINI_MODEL if gemini else DEFAULT_MODEL)
+    # Gemini at medium gave the same verdicts and main risks as high on past tenders, and is faster.
+    effort = effort or ("medium" if gemini else DEFAULT_EFFORT)
     print(f"Analysing '{bid.subject}' ({len(blocks)} documents) with {model}...", file=sys.stderr)
     if on_progress:
         on_progress(f"Reading {len(blocks)} documents")
