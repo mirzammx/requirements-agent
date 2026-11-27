@@ -1,5 +1,5 @@
 {% macro provider_select(selected=None) %}
-<label>AI to use</label>
+<label>AI model</label>
 <select name="provider">
   {% for p in providers %}<option value="{{ p }}" {% if p == (selected or default_provider) %}selected{% endif %}>{{ 'Claude (paid)' if p == 'claude' else 'Gemini (free, for testing)' }}</option>{% endfor %}
 </select>
@@ -13,7 +13,7 @@
 
 {% macro status_text(s) -%}
 {% if s.status.state == 'running' and s.status.step == 'draft_early' and not s.decision %}Waiting for decision
-{%- elif s.status.state == 'running' %}AI is working…
+{%- elif s.status.state == 'running' %}In progress…
 {%- elif s.status.state == 'failed' and not s.quiet_failure %}Something went wrong
 {%- elif s.files_count %}Reply documents ready
 {%- elif s.decision %}Decided: {{ decision_labels[s.decision] }}

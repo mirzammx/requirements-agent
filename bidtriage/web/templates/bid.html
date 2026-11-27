@@ -8,7 +8,7 @@
 {% endblock %}
 {% block content %}
 <section class="card">
-  <h1>{{ meta.title }}</h1>
+  <h1>{{ meta.title|clean }}</h1>
   {% if mail %}<p class="plain">From your mail of {{ mail.received }}: “{{ mail.subject }}” ({{ mail.sender }})</p>{% endif %}
   {% if meta.source %}<p class="plain">From the <a href="{{ url_for('show_shortlist', run_id=meta.source.shortlist) }}#{{ meta.source.tender_id|anchor }}">BidAssist list of {{ meta.source.shortlist_created }}</a></p>{% endif %}
   <ol class="steps" aria-label="Progress" style="margin-top:14px">
@@ -25,7 +25,7 @@
 {% if status.state == 'running' %}
 <div class="notice running"><strong>{{ 'Working in the background.' if status.step == 'draft_early' and not decision else 'Please wait.' }}</strong> {{ step_text }}
   {% if status.detail %}<br><strong>Now:</strong> {{ status.detail }}{% endif %}
-  <br><span class="plain">{% if elapsed %}AI {{ elapsed }} · {% endif %}This page updates by itself.</span></div>
+  <br><span class="plain">{% if elapsed %}{{ elapsed|capitalize }} · {% endif %}This page updates by itself.</span></div>
 {% elif status.state == 'failed' and quiet_failure %}
 {% if not decision %}<div class="notice info">Preparing the reply documents in advance did not work ({{ status.error }}). They will be made when you choose “Yes, bid”.</div>{% endif %}
 {% elif status.state == 'failed' %}
@@ -58,7 +58,7 @@
     {% endfor %}
   </div>
   {% if decision == 'Ask' %}<p class="plain">Ask BD or the buyer the questions in the summary, then choose again.</p>{% endif %}
-  {% if not decision and pack_current %}<p class="plain">Reply documents are ready (made in advance). Decide to send them.</p>{% endif %}
+  {% if not decision and pack_current %}<p class="plain">Reply documents are ready{{ " (made in advance)" if in_advance }}. Decide to send them.</p>{% endif %}
   {% if reply.state == 'waiting' %}<p class="plain">Reply to BD: will be ready in Outlook Drafts once the reply documents are made.</p>
   {% elif reply.state == 'due' %}<p class="plain">Reply to BD: going into your Outlook Drafts in a minute.</p>
   {% elif reply.state == 'drafted' %}<p><strong>Reply is in your Outlook Drafts</strong> <span class="plain">({{ reply.drafted_at }}). Check it and press Send.</span></p>
@@ -90,12 +90,12 @@
   <details class="more"><summary>More options</summary>
     <form method="post" action="{{ url_for('draft_bid', bid_id=meta.id) }}">
       {{ provider_select(meta.provider) }}
-      <div class="buttons"><button class="btn small secondary" type="submit" {% if status.state == 'running' %}disabled{% endif %}>{{ 'Make the documents again with AI' if files else 'Make reply documents with this AI' }}</button></div>
+      <div class="buttons"><button class="btn small secondary" type="submit" {% if status.state == 'running' %}disabled{% endif %}>{{ 'Make the documents again' if files else 'Make reply documents with this model' }}</button></div>
     </form>
     {% if has_saved_draft %}
     <form method="post" action="{{ url_for('rebuild_bid', bid_id=meta.id) }}">
       <div class="buttons"><button class="btn small secondary" type="submit" {% if status.state == 'running' %}disabled{% endif %}>Remake documents</button>
-      <span class="status">No AI: use after changing the company details.</span></div>
+      <span class="status">No new AI call. Use after changing the company details.</span></div>
     </form>
     {% endif %}
     <form method="post" action="{{ url_for('retriage_bid', bid_id=meta.id) }}">

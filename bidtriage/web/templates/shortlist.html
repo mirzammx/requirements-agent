@@ -7,7 +7,7 @@
 {% set choice = decisions.get(t.tender_id) %}
 <div class="row-item" id="{{ t.tender_id|anchor }}"{% if choice == 'Skip' %} style="opacity:.6"{% endif %}>
   <div class="main">
-    <strong>{{ t.summary }}</strong>
+    <strong>{{ t.summary|clean }}</strong>
     <div class="status">{{ t.authority }} · {{ t.location }}</div>
     <div class="status">{% if t.days_left is not none and 0 <= t.days_left <= 3 %}<strong style="color:var(--high)">{{ t|closes }}</strong>{% else %}{{ t|closes }}{% endif %}{% if t.amount %} · Value {{ t.amount }}{% endif %}</div>
     <p style="margin:6px 0 0">{{ t.reason }}</p>
@@ -53,7 +53,7 @@
 {% if status.state == 'running' %}
 <div class="notice running"><strong>Please wait.</strong> {{ step_text }}
   {% if status.detail %}<br><strong>Now:</strong> {{ status.detail }}{% endif %}
-  <br><span class="plain">{% if elapsed %}AI {{ elapsed }} · {% endif %}This page updates by itself.</span></div>
+  <br><span class="plain">{% if elapsed %}{{ elapsed|capitalize }} · {% endif %}This page updates by itself.</span></div>
 {% elif status.state == 'failed' %}
 <div class="notice failed"><strong>Something went wrong.</strong> {{ status.error }} <a href="{{ url_for('list_shortlists') }}">Upload the list again</a>.</div>
 {% endif %}
@@ -67,7 +67,7 @@
 
 {% if groups.manual_check %}
 <section class="card">
-  <h2>AI wasn't sure ({{ groups.manual_check|length }})</h2>
+  <h2>Check by hand ({{ groups.manual_check|length }})</h2>
   <p class="plain">Have a quick look yourself.</p>
   {% for t in groups.manual_check %}{{ tender(t) }}{% endfor %}
 </section>
@@ -76,14 +76,14 @@
 <section class="card">
   <details><summary><strong>For other teams ({{ groups.other_product_line|length }})</strong></summary>
   {% for t in groups.other_product_line|sort(attribute='route_to') %}
-  <div class="row-item"><div class="main">{{ t.summary }}<div class="status">{{ t.route_to }} · {{ t.authority }} · closes {{ t.closing_date }}</div></div></div>
+  <div class="row-item"><div class="main">{{ t.summary|clean }}<div class="status">{{ t.route_to }} · {{ t.authority }} · closes {{ t.closing_date }}</div></div></div>
   {% endfor %}</details>
 </section>
 
 <section class="card">
   <details><summary><strong>Not for us ({{ groups.not_relevant|length }})</strong></summary>
   {% for t in groups.not_relevant %}
-  <div class="row-item"><div class="main">{{ t.summary }}<div class="status">{{ t.authority }} · {{ t.reason }}</div></div></div>
+  <div class="row-item"><div class="main">{{ t.summary|clean }}<div class="status">{{ t.authority }} · {{ t.reason }}</div></div></div>
   {% endfor %}</details>
 </section>
 {% endif %}

@@ -7,11 +7,11 @@
   <h2>All tenders</h2>
   {% for s in bids %}
   <div class="row-item">
-    <div class="main"><a href="{{ url_for('show_bid', bid_id=s.meta.id) }}">{{ s.meta.title }}</a>
+    <div class="main"><a href="{{ url_for('show_bid', bid_id=s.meta.id) }}">{{ s.meta.title|clean }}</a>
       <div class="status">{{ status_text(s) }} · added {{ s.meta.created }}</div></div>
     <a class="btn small secondary" href="{{ url_for('show_bid', bid_id=s.meta.id) }}">Open</a>
   </div>
   {% else %}<p class="plain">No tenders yet.</p>{% endfor %}
-  <div class="buttons"><a class="btn" href="{{ url_for('new_bid') }}">+ Add tender</a></div>
+  <div class="buttons"><a class="btn" href="{{ url_for('new_bid') }}">Add tender</a></div>
 </section>
 {% endblock %}

@@ -38,7 +38,7 @@ def fake_draft(path, card_dir, **kwargs):
 
 
 ITEMS = [
-    Shortlisted(Tender(tender_id="GEM/2026/B/8082649", authority="BEL", summary="Variable SMPS",
+    Shortlisted(Tender(tender_id="GEM/2026/B/8082649", authority="BEL", summary="Category: Variable SMPS",
                        closing_date="05-Oct-2026",
                        detail_url="https://bidplus.gem.gov.in/bidding/bid/getBidResultView/9945635"),
                 "sbu2_power", "SBU-2", "high", "SMPS unit", 3),
@@ -806,7 +806,7 @@ def test_progress_detail_on_page(early_env, monkeypatch):
                                 "detail": "Writing clause answers: 2 of 4 parts done"})
     html = client.get(f"/bids/{bid.name}").get_data(as_text=True)
     assert "Writing clause answers: 2 of 4 parts done" in html
-    assert "running for" in html
+    assert "running for" in html.lower()
 
 
 def test_restart_during_early_pack(early_env, monkeypatch):
@@ -880,3 +880,30 @@ def test_tender_list_says_waiting_for_decision_with_early_pack(early_env, monkey
     _early_bid(client, data, monkeypatch)
     html = client.get("/bids").get_data(as_text=True)
     assert "Waiting for decision" in html and "Reply documents ready" not in html
+
+
+# ---- UI clean-up ----
+
+def test_documents_made_by_hand_before_deciding_still_ask_for_decision(env):
+    client, _ = env
+    url = _new_bid(client)
+    client.post(url + "/draft", data={"provider": "gemini"})
+    html = client.get(url).get_data(as_text=True)
+    assert 'aria-current="step">Decision' in html and "Go to downloads" not in html
+    assert "made in advance" not in html and "Technical_Compliance.docx" in html
+
+
+def test_old_summary_pages_get_the_current_look(env):
+    client, data = env
+    url = _new_bid(client)
+    card = next((data / "bids").iterdir()) / "card" / "card.html"
+    card.write_text("<html><head><style>.old{color:#6b2fa3}</style></head><body>CARD</body></html>", encoding="utf-8")
+    html = client.get(url + "/card").get_data(as_text=True)
+    assert "#6b2fa3" not in html and "CARD" in html and "--accent:#1d4f7c" in html
+
+
+def test_home_drops_the_category_prefix(env):
+    client, _ = env
+    client.post("/shortlists", data={"files": [(io.BytesIO(b"x"), "list.xlsx")]}, content_type="multipart/form-data")
+    home = client.get("/").get_data(as_text=True)
+    assert "Variable SMPS" in home and "Category:" not in home

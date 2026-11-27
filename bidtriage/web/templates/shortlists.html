@@ -13,7 +13,7 @@
   {% for s in shortlists %}
   <div class="row-item">
     <div class="main"><a href="{{ url_for('show_shortlist', run_id=s.id) }}">List of {{ s.created }}</a>
-      <div class="status">{{ 'AI is working…' if s.status.state == 'running' else ('Something went wrong' if s.status.state == 'failed' else s.title) }}</div></div>
+      <div class="status">{{ 'In progress…' if s.status.state == 'running' else ('Something went wrong' if s.status.state == 'failed' else s.title) }}</div></div>
     <a class="btn small secondary" href="{{ url_for('show_shortlist', run_id=s.id) }}">Open</a>
   </div>
   {% else %}<p class="plain">No lists yet.</p>{% endfor %}

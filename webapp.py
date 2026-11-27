@@ -19,7 +19,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from flask import (Flask, abort, jsonify, redirect, render_template, request, send_file, send_from_directory,
+from flask import (Flask, Response, abort, jsonify, redirect, render_template, request, send_file, send_from_directory,
                    url_for)
 from werkzeug.security import safe_join
 from werkzeug.utils import secure_filename
@@ -43,13 +43,18 @@ BID_DECISIONS = ("Go", "No-go", "Ask")       # Mahadevan, on the triage card
 CANDIDATE_CATEGORIES = ("sbu2_power", "manual_check")
 EMAIL_SUFFIXES = {".msg", ".eml"}
 STEP_TEXT = {
-    "triage": "The AI is reading the RFQ and writing a summary (about 1–2 minutes)…",
+    "triage": "Reading the RFQ and writing the summary (about a minute)…",
     "draft": "Making the reply documents (about 2–3 minutes)…",
     "draft_early": "Preparing the reply documents in advance, so they are ready if you decide to bid…",
     "shortlist": "Sorting the BidAssist list (about a minute)…",
 }
 EARLY_PACK_VERDICTS = {"strong", "possible"}
 ADVANCE_MARKER = "made_in_advance.txt"
+
+
+def _clean_title(text: str) -> str:
+    """BidAssist starts every title with "Category: "; it only adds noise."""
+    return re.sub(r"^\s*Category:\s*", "", text or "")
 
 
 def _step_text(s: dict) -> str:
@@ -108,7 +113,7 @@ TODO_GROUPS = [
     {"id": "decide", "title": "Decide: bid or not", "who": "Mahadevan", "hint": "The AI summary is ready to read."},
     {"id": "documents", "title": "Make reply documents", "who": "BD", "hint": "Decision was Yes, bid."},
     {"id": "send", "title": "Send the reply", "who": "You", "hint": "The reply to BD is in (or going to) your Outlook Drafts."},
-    {"id": "wait", "title": "AI is working", "who": "Wait", "hint": "Nothing to do; these finish by themselves."},
+    {"id": "wait", "title": "In progress", "who": "Wait", "hint": "Nothing to do; these finish by themselves."},
 ]
 
 
@@ -198,6 +203,7 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
         state["pack_current"] = state["has_files"] and _pack_is_current(bid)
         # A pack made in advance only counts once someone says "Yes, bid" (or for a bid with no AI summary).
         in_advance = (response / ADVANCE_MARKER).is_file()
+        state["in_advance"] = in_advance
         state["files_count"] = state["has_files"] and (
             state["decision"] == "Go" or not state["can_draft"]
             or (not in_advance and state["decision"] != "No-go"))   # asked for by hand: show them
@@ -245,13 +251,13 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
                     continue  # closed: nothing to do
                 choice = decisions.get(t["tender_id"])
                 if not choice:
-                    actions.append({"group": "check", "who": "BD", "what": "Check or skip", "title": t["summary"],
+                    actions.append({"group": "check", "who": "BD", "what": "Check or skip", "title": _clean_title(t["summary"]),
                                     "detail": f"{t['authority']} · {_closes(t)}",
                                     "href": url_for("show_shortlist", run_id=run["id"]) + "#" + _anchor(t["tender_id"]),
                                     "button": "Open list"})
                 elif choice == "Fetch" and t["tender_id"] not in started:
                     on_gem = bool(gem_document_link(t.get("detail_url", "")))
-                    actions.append({"group": "rfq", "who": "BD", "what": "Get the RFQ", "title": t["summary"],
+                    actions.append({"group": "rfq", "who": "BD", "what": "Get the RFQ", "title": _clean_title(t["summary"]),
                                     "detail": f"{t['authority']} · {_closes(t)}"
                                               + ("" if on_gem else " · not on GeM: download it from the tender site"),
                                     "href": url_for("new_bid", shortlist=run["id"], tender=t["tender_id"]),
@@ -571,7 +577,10 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
         card = folder(bids_dir, bid_id) / "card" / "card.html"
         if not card.is_file():
             abort(404)
-        return send_file(card)
+        # Summaries keep the styles they were written with; serve every one with today's look.
+        html = re.sub(r"<style>.*?</style>", lambda _m: f"<style>{CSS}</style>",
+                      card.read_text(encoding="utf-8"), count=1, flags=re.S)
+        return Response(html, mimetype="text/html")
 
     @app.post("/bids/<bid_id>/decide")
     def decide_bid(bid_id):
@@ -700,6 +709,7 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
 
     app.add_template_filter(_anchor, "anchor")
     app.add_template_filter(_closes, "closes")
+    app.add_template_filter(_clean_title, "clean")
     app.add_template_filter(lambda t: gem_document_link(t.get("detail_url", "")), "gem_doc")
     return app
 
@@ -719,8 +729,8 @@ def _bid_steps(s: dict) -> tuple[list[dict], dict]:
         ("Done", False),
     ]
     current = next((i for i, (_, done) in enumerate(raw) if not done), len(raw) - 1)
-    if files_count or s["decision"] == "No-go":
-        current = 4
+    if (files_count and (s["decision"] == "Go" or not s["can_draft"])) or s["decision"] == "No-go":
+        current = 4   # documents made before anyone decided still wait for the decision
     steps = [{"label": label, "state": "done" if i < current else "current" if i == current else "todo"}
              for i, (label, _) in enumerate(raw)]
     if s["decision"] == "No-go" and not running:
@@ -826,7 +836,7 @@ def _add_detail_urls(run: Path, items: list[dict]) -> list[dict]:
 
 def _tender_form(tender: dict) -> dict:
     """The Add tender form, filled in from a BidAssist list row."""
-    return {"subject": tender["summary"],
+    return {"subject": _clean_title(tender["summary"]),
             "body": (f"Tender: {tender.get('tender_no') or tender['tender_id']}\n"
                      f"Authority: {tender['authority']}\nLocation: {tender.get('location', '')}\n"
                      f"Closes: {tender.get('closing_date', '')}\nValue: {tender.get('amount') or '-'}\n"

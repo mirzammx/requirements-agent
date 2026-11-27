@@ -13,8 +13,8 @@
       <tbody>
       {% for a in g.rows %}
       <tr>
-        <td>{% if a.post %}{{ a.title }}{% else %}<a href="{{ a.href }}">{{ a.title }}</a>{% endif %}</td>
-        <td class="status">{% if g.id in ('send', 'wait') %}{{ a.what }}{% if a.detail %} · {% endif %}{% endif %}{{ a.detail }}</td>
+        <td><span class="clamp" title="{{ a.title|clean }}">{% if a.post %}{{ a.title|clean }}{% else %}<a href="{{ a.href }}">{{ a.title|clean }}</a>{% endif %}</span></td>
+        <td class="status"><span class="clamp">{% if g.id in ('send', 'wait') %}{{ a.what }}{% if a.detail %} · {% endif %}{% endif %}{{ a.detail }}</span></td>
         <td class="go">{% if a.post %}
           <form class="inline-form" method="post" action="{{ url_for('create_bid') }}">
             {% for k, v in a.post.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
@@ -34,13 +34,13 @@
 <div class="big-actions">
   <section class="card">
     <h2>Add BidAssist list</h2>
-    <p class="plain">The AI picks out the tenders worth a look.</p>
+    <p class="plain">Sorts the list and picks out the tenders worth a look.</p>
     {{ list_form() }}
   </section>
   <section class="card">
     <h2>Add tender</h2>
-    <p class="plain">Upload an RFQ (or BD's email) and the AI writes a short summary for Mahadevan.</p>
-    <div class="buttons"><a class="btn" href="{{ url_for('new_bid') }}">+ Add tender</a></div>
+    <p class="plain">Upload an RFQ or BD's email to get a one-page summary for Mahadevan.</p>
+    <div class="buttons"><a class="btn" href="{{ url_for('new_bid') }}">Add tender</a></div>
   </section>
 </div>
 
@@ -48,7 +48,7 @@
   <h2>Recent tenders</h2>
   {% for s in bids %}
   <div class="row-item">
-    <div class="main"><a href="{{ url_for('show_bid', bid_id=s.meta.id) }}">{{ s.meta.title }}</a>
+    <div class="main"><a href="{{ url_for('show_bid', bid_id=s.meta.id) }}">{{ s.meta.title|clean }}</a>
       <div class="status">{{ status_text(s) }}</div></div>
   </div>
   {% else %}<p class="plain">No tenders yet.</p>{% endfor %}
