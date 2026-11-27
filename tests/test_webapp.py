@@ -831,3 +831,52 @@ def test_go_during_early_pack_says_making_documents(early_env, monkeypatch):
     client.post(f"/bids/{bid.name}/decide", data={"decision": "Go"})
     html = client.get(f"/bids/{bid.name}").get_data(as_text=True)
     assert "Making the reply documents" in html and "in advance" not in html
+
+
+# ---- final review fixes ----
+
+def _early_bid(client, data, monkeypatch, verdict="strong"):
+    monkeypatch.setattr(triage, "run_triage", _verdict_triage(verdict))
+    _new_bid(client)
+    return _bid_dir(data)
+
+
+def test_no_go_after_early_pack_needs_no_documents(early_env, monkeypatch):
+    client, data, _ = early_env
+    bid = _early_bid(client, data, monkeypatch)
+    client.post(f"/bids/{bid.name}/decide", data={"decision": "No-go"})
+    html = client.get(f"/bids/{bid.name}").get_data(as_text=True)
+    assert "fill the yellow gaps and prices" not in html
+    assert "no reply documents are needed" in html
+
+
+def test_ask_after_early_pack_goes_back_to_decide(early_env, monkeypatch):
+    client, data, _ = early_env
+    bid = _early_bid(client, data, monkeypatch)
+    client.post(f"/bids/{bid.name}/decide", data={"decision": "Ask"})
+    html = client.get(f"/bids/{bid.name}").get_data(as_text=True)
+    assert 'aria-current="step">Decision' in html and "Go to downloads" not in html
+
+
+def test_failed_early_pack_keeps_decide_on_home(early_env, monkeypatch):
+    client, data, _ = early_env
+
+    def fail(*a, **k):
+        raise AnalysisError("Gemini is overloaded")
+
+    monkeypatch.setattr(draft, "run_draft", fail)
+    bid = _early_bid(client, data, monkeypatch)
+    assert jobs_mod.read_status(bid)["state"] == "failed"
+    home = client.get("/").get_data(as_text=True)
+    assert 'id="todo-decide"' in home and 'id="todo-problem"' not in home
+    client.post(f"/bids/{bid.name}/decide", data={"decision": "No-go"})
+    home = client.get("/").get_data(as_text=True)
+    assert 'id="todo-problem"' not in home
+    assert "Something went wrong" not in client.get(f"/bids/{bid.name}").get_data(as_text=True)
+
+
+def test_tender_list_says_waiting_for_decision_with_early_pack(early_env, monkeypatch):
+    client, data, _ = early_env
+    _early_bid(client, data, monkeypatch)
+    html = client.get("/bids").get_data(as_text=True)
+    assert "Waiting for decision" in html and "Reply documents ready" not in html

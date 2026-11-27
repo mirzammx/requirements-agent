@@ -49,6 +49,7 @@ STEP_TEXT = {
     "shortlist": "Sorting the BidAssist list (about a minute)…",
 }
 EARLY_PACK_VERDICTS = {"strong", "possible"}
+ADVANCE_MARKER = "made_in_advance.txt"
 
 
 def _step_text(s: dict) -> str:
@@ -195,6 +196,15 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
             "mail": meta.get("mail"),
         }
         state["pack_current"] = state["has_files"] and _pack_is_current(bid)
+        # A pack made in advance only counts once someone says "Yes, bid" (or for a bid with no AI summary).
+        in_advance = (response / ADVANCE_MARKER).is_file()
+        state["files_count"] = state["has_files"] and (
+            state["decision"] == "Go" or not state["can_draft"]
+            or (not in_advance and state["decision"] != "No-go"))   # asked for by hand: show them
+        # A failed advance pack is not a problem unless the decision is Go: nobody asked for it yet.
+        st = state["status"]
+        state["quiet_failure"] = (st.get("state") == "failed" and st.get("step") == "draft_early"
+                                  and state["decision"] != "Go")
         state["reply"] = _reply_state(bid, state)
         state["steps"], state["next_action"] = _bid_steps(state)
         return state
@@ -260,7 +270,7 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
             elif st == "running":
                 actions.append({"group": "wait", "who": "Wait", "what": _step_text(s),
                                 "title": m["title"], "detail": "", "href": href, "button": "Open"})
-            elif st == "failed":
+            elif st == "failed" and not s["quiet_failure"]:
                 actions.append({"group": "problem", "who": "Problem", "what": "Something went wrong",
                                 "title": m["title"], "detail": s["status"].get("error", ""), "href": href,
                                 "button": "Open"})
@@ -400,14 +410,22 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
                                                     on_progress=jobs.progress_for(bid)),
                           sync=app.config["SYNC_JOBS"], then=lambda: maybe_start_early_pack(bid))
 
-    def start_draft(bid: Path, step: str = "draft") -> bool:
+    def start_draft(bid: Path, step: str = "draft", provider: str | None = None) -> bool:
         meta = _read_json(bid / "meta.json", {})
         bid_input = bid / meta.get("input", "input")
-        provider = meta.get("provider") or _default_provider()
-        return jobs.start(bid, step,
-                          lambda: draft.run_draft(bid_input, bid / "card", provider=provider,
-                                                  on_progress=jobs.progress_for(bid)),
-                          sync=app.config["SYNC_JOBS"])
+        provider = provider or meta.get("provider") or _default_provider()
+
+        def work():
+            draft.run_draft(bid_input, bid / "card", provider=provider, on_progress=jobs.progress_for(bid))
+            # Remember whether nobody asked for this pack yet: it stays out of sight until "Yes, bid".
+            marker = bid / "card" / "response" / ADVANCE_MARKER
+            if step == "draft_early":
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text("made in advance", encoding="utf-8")
+            else:
+                marker.unlink(missing_ok=True)
+
+        return jobs.start(bid, step, work, sync=app.config["SYNC_JOBS"])
 
     def maybe_start_early_pack(bid: Path) -> bool:
         """Build the pack before anyone presses Go, for tenders the check rates strong or possible."""
@@ -582,13 +600,7 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
         bid = folder(bids_dir, bid_id)
         if not (bid / "card" / "assessment.json").is_file():
             abort(400)
-        meta = _read_json(bid / "meta.json", {})
-        bid_input = bid / meta.get("input", "input")
-        provider = provider_arg()
-        started = jobs.start(bid, "draft",
-                             lambda: draft.run_draft(bid_input, bid / "card", provider=provider,
-                                                     on_progress=jobs.progress_for(bid)),
-                             sync=app.config["SYNC_JOBS"])
+        started = start_draft(bid, provider=provider_arg())
         return redirect(url_for("show_bid", bid_id=bid_id, msg="" if started else "A job is already running."))
 
     @app.post("/bids/<bid_id>/rebuild")
@@ -694,25 +706,31 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
 
 def _bid_steps(s: dict) -> tuple[list[dict], dict]:
     """The bid's five steps, each done / current / todo, and the one next action to show."""
-    running, failed = s["status"].get("state") == "running", s["status"].get("state") == "failed"
+    running = s["status"].get("state") == "running"
+    failed = s["status"].get("state") == "failed" and not s["quiet_failure"]
     step = s["status"].get("step")
-    # A pack made in advance only counts once someone has decided to bid.
-    files_count = s["has_files"] and (bool(s["decision"]) or not s["can_draft"])
+    files_count = s["files_count"]
     raw = [
         ("Documents", True),
         ("AI summary", s["can_draft"]),
-        ("Decision", bool(s["decision"])),
+        # "Need more info" means decide again later, so only Yes / No complete the decision
+        ("Decision", s["decision"] in ("Go", "No-go")),
         ("Reply documents", files_count),
         ("Done", False),
     ]
     current = next((i for i, (_, done) in enumerate(raw) if not done), len(raw) - 1)
-    if files_count:
+    if files_count or s["decision"] == "No-go":
         current = 4
     steps = [{"label": label, "state": "done" if i < current else "current" if i == current else "todo"}
              for i, (label, _) in enumerate(raw)]
-    if current == 2 and (step == "draft_early" or not running):
+    if s["decision"] == "No-go" and not running:
+        nxt = {"text": "Done. The decision is No, so no reply documents are needed.", "href": "#decide",
+               "button": ""}
+    elif current == 2 and (step == "draft_early" or not running):
         # Deciding never waits for a pack being made in advance (nor for a failed one).
-        nxt = {"text": "Mahadevan: Read the AI summary and decide: bid or not."
+        ask = s["decision"] == "Ask"
+        nxt = {"text": ("Ask BD or the buyer the questions in the summary, then decide again." if ask else
+                        "Mahadevan: Read the AI summary and decide: bid or not.")
                        + (" The reply documents are being prepared in advance." if running else ""),
                "href": "#decide", "button": "Decide"}
     elif running:

@@ -42,3 +42,13 @@ def test_set_detail_shows_in_status(tmp_path):
 def test_set_detail_ignored_when_not_running(tmp_path):
     jobs.set_detail(tmp_path, "late message")
     assert jobs.read_status(tmp_path) == {"state": "idle"}
+
+
+def test_status_is_replaced_whole_never_half_written(tmp_path, monkeypatch):
+    import os
+    replaced = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: replaced.append(b) or real(a, b))
+    jobs.write_status(tmp_path, {"state": "running"})
+    assert replaced and jobs.read_status(tmp_path) == {"state": "running"}
+    assert not list(tmp_path.glob("*.tmp"))

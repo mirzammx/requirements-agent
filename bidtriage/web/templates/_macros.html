@@ -12,9 +12,10 @@
 {% endmacro %}
 
 {% macro status_text(s) -%}
-{% if s.status.state == 'running' %}AI is working…
-{%- elif s.status.state == 'failed' %}Something went wrong
-{%- elif s.has_files %}Reply documents ready
+{% if s.status.state == 'running' and s.status.step == 'draft_early' and not s.decision %}Waiting for decision
+{%- elif s.status.state == 'running' %}AI is working…
+{%- elif s.status.state == 'failed' and not s.quiet_failure %}Something went wrong
+{%- elif s.files_count %}Reply documents ready
 {%- elif s.decision %}Decided: {{ decision_labels[s.decision] }}
 {%- elif s.can_draft %}Waiting for decision
 {%- else %}Getting started{% endif %}

@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from typing import Callable
 
-from bidtriage.analyzer import DEFAULT_MODEL, PROMPTS_DIR, call_claude, user_text
+from bidtriage.analyzer import DEFAULT_MODEL, PROMPTS_DIR, AnalysisError, call_claude, user_text
 from bidtriage.attachments import Skipped
 from bidtriage.draft_schema import DraftOutline, ResponseDraft, SectionAnswers, SectionPlan
 from bidtriage.gemini_analyzer import DEFAULT_GEMINI_MODEL, call_gemini
@@ -82,7 +82,12 @@ def draft_response(bid: Bid, blocks: list[dict], skipped: list[Skipped], assessm
         futures = {pool.submit(call, system, blocks, part_text(base, g), SectionAnswers,
                                label="clause answers", **opts): i for i, g in enumerate(groups)}
         for done, future in enumerate(as_completed(futures), 1):
-            results[futures[future]] = future.result()   # a failed part fails the whole draft
+            part = future.result()   # a failed part fails the whole draft
+            if not part.sections:
+                # a part that answers nothing would leave its sections silently missing from the pack
+                heads = ", ".join(s.heading for s in groups[futures[future]])
+                raise AnalysisError(f"the AI returned no clause answers for: {heads}. Please try again.")
+            results[futures[future]] = part
             report(f"Writing clause answers: {done} of {len(groups)} parts done")
 
     data = outline.model_dump(exclude={"section_plan"})

@@ -1,6 +1,7 @@
 """Background jobs for the web app: one at a time per bid/shortlist folder, status kept in status.json."""
 
 import json
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +19,11 @@ def read_status(folder: Path) -> dict:
 
 
 def write_status(folder: Path, status: dict) -> None:
-    (folder / STATUS_FILE).write_text(json.dumps(status, indent=2), encoding="utf-8")
+    # Replace the file whole: pages read it without the lock and must never see it half-written.
+    path = folder / STATUS_FILE
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(status, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def set_detail(folder: Path, text: str) -> None:

@@ -214,3 +214,16 @@ def test_progress_messages(monkeypatch, bid_and_card):
     assert "planning" in seen[0].lower()
     assert any("4 of 4" in m for m in seen)
     assert "Building" in seen[-1]
+
+
+def test_empty_part_fails_draft(monkeypatch):
+    inner = _two_step(_plan(4))
+
+    def call(system, blocks, text, schema, **kwargs):
+        if schema is SectionAnswers and "Part-2" in text:
+            return SectionAnswers(sections=[])
+        return inner(system, blocks, text, schema, **kwargs)
+
+    monkeypatch.setitem(drafter.PROVIDERS, "claude", call)
+    with pytest.raises(AnalysisError, match="no clause answers"):
+        draft_response(BID, [], [], sample_assessment(), provider="claude", today=TODAY, profile=PROFILE)

@@ -26,6 +26,8 @@
 <div class="notice running"><strong>{{ 'Working in the background.' if status.step == 'draft_early' and not decision else 'Please wait.' }}</strong> {{ step_text }}
   {% if status.detail %}<br><strong>Now:</strong> {{ status.detail }}{% endif %}
   <br><span class="plain">{% if elapsed %}AI {{ elapsed }} · {% endif %}This page updates by itself.</span></div>
+{% elif status.state == 'failed' and quiet_failure %}
+{% if not decision %}<div class="notice info">Preparing the reply documents in advance did not work ({{ status.error }}). They will be made when you choose “Yes, bid”.</div>{% endif %}
 {% elif status.state == 'failed' %}
 <div class="notice failed"><strong>Something went wrong.</strong> {{ status.error }}
   {% if not can_draft or status.step == 'triage' %}
@@ -65,7 +67,7 @@
 
 <section class="card" id="response">
   <h2>Reply documents</h2>
-  {% if files %}
+  {% if files and files_count %}
   {% for f in files %}
   <div class="row-item">
     <div class="main"><strong>{{ f.name }}</strong>
