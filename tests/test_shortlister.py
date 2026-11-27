@@ -29,7 +29,7 @@ def test_rows_are_batched(monkeypatch):
     calls = []
     monkeypatch.setitem(shortlister.PROVIDERS, "claude", fake_provider(calls))
     out = classify(tenders(5), provider="claude", today=TODAY, batch_size=2)
-    assert [len(c) for c in calls] == [2, 2, 1]
+    assert sorted(len(c) for c in calls) == [1, 2, 2]
     assert [s.tender.tender_id for s in out] == ["T0", "T1", "T2", "T3", "T4"]
 
 
@@ -89,3 +89,29 @@ def test_all_batches_failing_raises(monkeypatch):
     monkeypatch.setitem(shortlister.PROVIDERS, "claude", broken)
     with pytest.raises(AnalysisError, match="no key"):
         classify(tenders(3), provider="claude", today=TODAY, batch_size=2)
+
+def test_batches_run_in_parallel(monkeypatch):
+    import time
+
+    inner = fake_provider([])
+
+    def slow(*a, **k):
+        time.sleep(0.2)
+        return inner(*a, **k)
+
+    monkeypatch.setitem(shortlister.PROVIDERS, "claude", slow)
+    start = time.monotonic()
+    out = classify(tenders(8), provider="claude", today=TODAY, batch_size=2)
+    assert time.monotonic() - start < 0.6
+    assert [s.tender.tender_id for s in out] == [f"T{i}" for i in range(8)]
+
+
+def test_progress_counts_groups(monkeypatch):
+    monkeypatch.setitem(shortlister.PROVIDERS, "claude", fake_provider([]))
+    seen = []
+    classify(tenders(5), provider="claude", today=TODAY, batch_size=2, on_progress=seen.append)
+    assert seen[-1] == "Checked 3 of 3 groups"
+
+
+def test_default_batch_size_is_25():
+    assert shortlister.BATCH_SIZE == 25

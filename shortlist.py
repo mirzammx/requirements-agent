@@ -46,12 +46,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run_shortlist(paths: list[Path], *, provider: str = "claude", model: str | None = None, effort: str = "low",
-                  out_base: Path = Path("out"), out_dir: Path | None = None) -> tuple[Path, list]:
+                  out_base: Path = Path("out"), out_dir: Path | None = None, on_progress=None) -> tuple[Path, list]:
     """Screen the exports and write digest.html, shortlist.xlsx and shortlist.json; returns (folder, items)."""
     today = date.today()
     tenders = read_tender_lists(paths)
     print(f"Screening {len(tenders)} tenders with {provider}...", file=sys.stderr)
-    items = classify(tenders, provider=provider, model=model, effort=effort, today=today)
+    items = classify(tenders, provider=provider, model=model, effort=effort, today=today, on_progress=on_progress)
 
     out = out_dir or Path(out_base) / f"shortlist_{today:%Y-%m-%d}"
     if out_dir is None and out.exists():

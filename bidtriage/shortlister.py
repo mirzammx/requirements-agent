@@ -1,8 +1,9 @@
 """Classify BidAssist tenders: SBU-2 power candidates, other product lines, or not relevant."""
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
+from typing import Callable, Literal
 
 from pydantic import BaseModel
 
@@ -12,7 +13,8 @@ from bidtriage.gemini_analyzer import DEFAULT_GEMINI_MODEL, call_gemini
 
 PROVIDERS = {"claude": call_claude, "gemini": call_gemini}
 DEFAULT_MODELS = {"claude": DEFAULT_MODEL, "gemini": DEFAULT_GEMINI_MODEL}
-BATCH_SIZE = 60
+BATCH_SIZE = 25
+MAX_PARALLEL = 4
 
 
 class RowVerdict(BaseModel):
@@ -55,7 +57,8 @@ def _system() -> str:
 
 
 def classify(tenders: list[Tender], *, provider: str = "claude", model: str | None = None, effort: str = "low",
-             today: date | None = None, client=None, batch_size: int = BATCH_SIZE) -> list[Shortlisted]:
+             today: date | None = None, client=None, batch_size: int = BATCH_SIZE,
+             on_progress: Callable[[str], None] | None = None) -> list[Shortlisted]:
     today = today or date.today()
     call = PROVIDERS[provider]
     system = _system()
@@ -63,17 +66,27 @@ def classify(tenders: list[Tender], *, provider: str = "claude", model: str | No
     failed: dict[str, str] = {}   # tender_id -> error of the batch it was in
     errors: list[AnalysisError] = []
     batches = [tenders[i:i + batch_size] for i in range(0, len(tenders), batch_size)]
-    for batch in batches:
-        try:
-            result = call(system, [], batch_text(batch), Verdicts, client=client,
-                          model=model or DEFAULT_MODELS[provider], effort=effort, label="shortlist")
-        except AnalysisError as exc:
-            # Keep the batches that worked; this batch's rows go to manual check.
-            errors.append(exc)
-            failed.update({t.tender_id: str(exc) for t in batch})
-            continue
-        wanted = {t.tender_id for t in batch}
-        verdicts.update({v.tender_id: v for v in result.verdicts if v.tender_id in wanted})
+
+    def check(batch):
+        return call(system, [], batch_text(batch), Verdicts, client=client,
+                    model=model or DEFAULT_MODELS[provider], effort=effort, label="shortlist")
+
+    # Groups run at the same time; the app-wide AI limit keeps the free tier from being flooded.
+    with ThreadPoolExecutor(max_workers=MAX_PARALLEL) as pool:
+        futures = {pool.submit(check, b): b for b in batches}
+        for done, future in enumerate(as_completed(futures), 1):
+            batch = futures[future]
+            try:
+                result = future.result()
+            except AnalysisError as exc:
+                # Keep the batches that worked; this batch's rows go to manual check.
+                errors.append(exc)
+                failed.update({t.tender_id: str(exc) for t in batch})
+            else:
+                wanted = {t.tender_id for t in batch}
+                verdicts.update({v.tender_id: v for v in result.verdicts if v.tender_id in wanted})
+            if on_progress:
+                on_progress(f"Checked {done} of {len(batches)} groups")
     if batches and len(errors) == len(batches):
         raise errors[0]
 
