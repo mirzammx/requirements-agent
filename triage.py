@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run_triage(path, *, provider: str = "claude", model: str | None = None, effort: str = DEFAULT_EFFORT,
-               out_base: Path = Path("out"), out_dir: Path | None = None) -> Path:
+               out_base: Path = Path("out"), out_dir: Path | None = None, on_progress=None) -> Path:
     """Assess one bid and write card.md, card.html and assessment.json; returns the card folder."""
     bid = load_bid(path)
     blocks, skipped = to_content_blocks(bid.attachments)
@@ -55,6 +55,8 @@ def run_triage(path, *, provider: str = "claude", model: str | None = None, effo
     run = analyze_gemini if gemini else analyze
     model = model or (DEFAULT_GEMINI_MODEL if gemini else DEFAULT_MODEL)
     print(f"Analysing '{bid.subject}' ({len(blocks)} documents) with {model}...", file=sys.stderr)
+    if on_progress:
+        on_progress(f"Reading {len(blocks)} documents")
     assessment = run(bid, blocks, skipped, model=model, effort=effort)
 
     out = out_dir or output_dir(out_base, assessment, bid.subject, date.today())

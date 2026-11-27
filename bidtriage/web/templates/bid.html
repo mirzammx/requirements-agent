@@ -23,7 +23,9 @@
 <div id="status"></div>
 {% if msg %}<div class="notice info">{{ msg }}</div>{% endif %}
 {% if status.state == 'running' %}
-<div class="notice running"><strong>Please wait.</strong> {{ step_text }} This page updates by itself.</div>
+<div class="notice running"><strong>{{ 'Working in the background.' if status.step == 'draft_early' and not decision else 'Please wait.' }}</strong> {{ step_text }}
+  {% if status.detail %}<br><strong>Now:</strong> {{ status.detail }}{% endif %}
+  <br><span class="plain">{% if elapsed %}AI {{ elapsed }} · {% endif %}This page updates by itself.</span></div>
 {% elif status.state == 'failed' %}
 <div class="notice failed"><strong>Something went wrong.</strong> {{ status.error }}
   {% if not can_draft or status.step == 'triage' %}
@@ -54,6 +56,7 @@
     {% endfor %}
   </div>
   {% if decision == 'Ask' %}<p class="plain">Ask BD or the buyer the questions in the summary, then choose again.</p>{% endif %}
+  {% if not decision and pack_current %}<p class="plain">Reply documents are ready (made in advance). Decide to send them.</p>{% endif %}
   {% if reply.state == 'waiting' %}<p class="plain">Reply to BD: will be ready in Outlook Drafts once the reply documents are made.</p>
   {% elif reply.state == 'due' %}<p class="plain">Reply to BD: going into your Outlook Drafts in a minute.</p>
   {% elif reply.state == 'drafted' %}<p><strong>Reply is in your Outlook Drafts</strong> <span class="plain">({{ reply.drafted_at }}). Check it and press Send.</span></p>

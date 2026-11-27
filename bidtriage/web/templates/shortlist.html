@@ -51,7 +51,9 @@
 
 {% if msg %}<div class="notice info">{{ msg }}</div>{% endif %}
 {% if status.state == 'running' %}
-<div class="notice running"><strong>Please wait.</strong> {{ step_text }} This page updates by itself.</div>
+<div class="notice running"><strong>Please wait.</strong> {{ step_text }}
+  {% if status.detail %}<br><strong>Now:</strong> {{ status.detail }}{% endif %}
+  <br><span class="plain">{% if elapsed %}AI {{ elapsed }} · {% endif %}This page updates by itself.</span></div>
 {% elif status.state == 'failed' %}
 <div class="notice failed"><strong>Something went wrong.</strong> {{ status.error }} <a href="{{ url_for('list_shortlists') }}">Upload the list again</a>.</div>
 {% endif %}

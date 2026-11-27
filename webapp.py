@@ -44,9 +44,29 @@ CANDIDATE_CATEGORIES = ("sbu2_power", "manual_check")
 EMAIL_SUFFIXES = {".msg", ".eml"}
 STEP_TEXT = {
     "triage": "The AI is reading the RFQ and writing a summary (about 1–2 minutes)…",
-    "draft": "Making the reply documents (about 5–10 minutes)…",
-    "shortlist": "Sorting the BidAssist list (a few minutes)…",
+    "draft": "Making the reply documents (about 2–3 minutes)…",
+    "draft_early": "Preparing the reply documents in advance, so they are ready if you decide to bid…",
+    "shortlist": "Sorting the BidAssist list (about a minute)…",
 }
+EARLY_PACK_VERDICTS = {"strong", "possible"}
+
+
+def _step_text(s: dict) -> str:
+    step = s["status"].get("step", "")
+    if step == "draft_early" and s.get("decision"):
+        step = "draft"   # decided while the early pack was being made: it is now simply the pack
+    return STEP_TEXT.get(step, "Working…")
+
+
+def _elapsed(status: dict) -> str:
+    """'running for 1 min 20 s' from the job's start time, or '' if unknown."""
+    try:
+        secs = int((datetime.now() - datetime.fromisoformat(status["started_at"])).total_seconds())
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if secs < 0:
+        return ""
+    return f"running for {secs // 60} min {secs % 60} s" if secs >= 60 else f"running for {secs} s"
 FILE_NOTES = {"Technical_Compliance.docx": "Mahadevan fills the yellow gaps",
               "Compliance_Statement.docx": "The buyer's form: check it, fill the gaps",
               "Price_Bid.xlsx": "BD types the prices in the yellow cells",
@@ -102,9 +122,9 @@ def _days_key(item: dict):
 
 def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "samples", sync_jobs: bool = False,
                allowed_hosts: set[str] = frozenset({"localhost:8010", "127.0.0.1:8010"}),
-               intake_settings: dict | None = None, api_key: str = ""):
+               intake_settings: dict | None = None, api_key: str = "", early_packs: bool = True):
     app = Flask(__name__, template_folder=str(ROOT / "bidtriage" / "web" / "templates"))
-    app.config.update(MAX_CONTENT_LENGTH=50 * 1024 * 1024, SYNC_JOBS=sync_jobs)
+    app.config.update(MAX_CONTENT_LENGTH=50 * 1024 * 1024, SYNC_JOBS=sync_jobs, EARLY_PACKS=early_packs)
     data_dir = Path(data_dir)
     bids_dir, lists_dir = data_dir / "bids", data_dir / "shortlists"
     settings = intake_settings or load_intake_settings()
@@ -231,8 +251,14 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
         for s in all_bids():
             m, st = s["meta"], s["status"].get("state")
             href = url_for("show_bid", bid_id=m["id"])
-            if st == "running":
-                actions.append({"group": "wait", "who": "Wait", "what": STEP_TEXT.get(s["status"].get("step", ""), "Working…"),
+            early = st == "running" and s["status"].get("step") == "draft_early"
+            if early and s["can_draft"] and not s["decision"]:
+                # the pack is being made in advance; the decision does not wait for it
+                actions.append({"group": "decide", "who": "Mahadevan", "what": "Decide: bid or not", "title": m["title"],
+                                "detail": "AI summary is ready · reply documents being prepared in advance",
+                                "href": href + "#decide", "button": "Read summary"})
+            elif st == "running":
+                actions.append({"group": "wait", "who": "Wait", "what": _step_text(s),
                                 "title": m["title"], "detail": "", "href": href, "button": "Open"})
             elif st == "failed":
                 actions.append({"group": "problem", "who": "Problem", "what": "Something went wrong",
@@ -365,15 +391,40 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
         meta = {"id": bid.name, "title": title, "created": f"{datetime.now():%Y-%m-%d %H:%M}", "provider": provider,
                 "input": "input", **extra}
         (bid / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-        jobs.start(bid, "triage", lambda: triage.run_triage(bid_input, provider=provider, out_dir=bid / "card"),
-                   sync=app.config["SYNC_JOBS"])
+        start_triage(bid, bid_input, provider)
+
+    def start_triage(bid: Path, bid_input: Path, provider: str) -> bool:
+        """The AI check; when it finishes, a promising tender gets its reply pack started in advance."""
+        return jobs.start(bid, "triage",
+                          lambda: triage.run_triage(bid_input, provider=provider, out_dir=bid / "card",
+                                                    on_progress=jobs.progress_for(bid)),
+                          sync=app.config["SYNC_JOBS"], then=lambda: maybe_start_early_pack(bid))
+
+    def start_draft(bid: Path, step: str = "draft") -> bool:
+        meta = _read_json(bid / "meta.json", {})
+        bid_input = bid / meta.get("input", "input")
+        provider = meta.get("provider") or _default_provider()
+        return jobs.start(bid, step,
+                          lambda: draft.run_draft(bid_input, bid / "card", provider=provider,
+                                                  on_progress=jobs.progress_for(bid)),
+                          sync=app.config["SYNC_JOBS"])
+
+    def maybe_start_early_pack(bid: Path) -> bool:
+        """Build the pack before anyone presses Go, for tenders the check rates strong or possible."""
+        if not app.config["EARLY_PACKS"] or (bid / "decision.json").is_file():
+            return False
+        verdict = _read_json(bid / "card" / "assessment.json", {}).get("fit_verdict")
+        if verdict not in EARLY_PACK_VERDICTS or _pack_is_current(bid):
+            return False
+        return start_draft(bid, "draft_early")
 
     def start_shortlist(run: Path, paths: list[Path], provider: str, title: str, extra: dict) -> None:
         meta = {"id": run.name, "title": title, "created": f"{datetime.now():%Y-%m-%d %H:%M}", "provider": provider,
                 **extra}
         (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         jobs.start(run, "shortlist",
-                   lambda: shortlist.run_shortlist(paths, provider=provider, out_dir=run / "result"),
+                   lambda: shortlist.run_shortlist(paths, provider=provider, out_dir=run / "result",
+                                                   on_progress=jobs.progress_for(run)),
                    sync=app.config["SYNC_JOBS"])
 
     # ---------------------------------------------------------------- mail watcher API
@@ -494,8 +545,8 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
         bid = folder(bids_dir, bid_id)
         s = bid_state(bid)
         return render_template("bid.html", active="bids", **s,
-                               step_text=STEP_TEXT.get(s["status"].get("step", ""), "Working…"),
-                               msg=request.args.get("msg", ""))
+                               step_text=_step_text(s),
+                               elapsed=_elapsed(s["status"]), msg=request.args.get("msg", ""))
 
     @app.get("/bids/<bid_id>/card")
     def bid_card(bid_id):
@@ -515,22 +566,15 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
                 {"decision": decision, "at": f"{datetime.now():%Y-%m-%d %H:%M}"}, indent=2))
         if decision == "Go" and not (response_files(bid) and _pack_is_current(bid)):
             # Go means BD needs the response pack (a fresh one if the card changed): start it now;
-            # the reply waits for it.
-            meta = _read_json(bid / "meta.json", {})
-            bid_input = bid / meta.get("input", "input")
-            provider = meta.get("provider") or _default_provider()
-            jobs.start(bid, "draft", lambda: draft.run_draft(bid_input, bid / "card", provider=provider),
-                       sync=app.config["SYNC_JOBS"])
+            # the reply waits for it. If a pack is already being made in advance, that one is used.
+            start_draft(bid)
         return redirect(url_for("show_bid", bid_id=bid_id) + ("#response" if decision == "Go" else "#decide"))
 
     @app.post("/bids/<bid_id>/triage")
     def retriage_bid(bid_id):
         bid = folder(bids_dir, bid_id)
         bid_input = bid / _read_json(bid / "meta.json", {}).get("input", "input")
-        provider = provider_arg()
-        started = jobs.start(bid, "triage",
-                             lambda: triage.run_triage(bid_input, provider=provider, out_dir=bid / "card"),
-                             sync=app.config["SYNC_JOBS"])
+        started = start_triage(bid, bid_input, provider_arg())
         return redirect(url_for("show_bid", bid_id=bid_id, msg="" if started else "A job is already running."))
 
     @app.post("/bids/<bid_id>/draft")
@@ -542,7 +586,8 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
         bid_input = bid / meta.get("input", "input")
         provider = provider_arg()
         started = jobs.start(bid, "draft",
-                             lambda: draft.run_draft(bid_input, bid / "card", provider=provider),
+                             lambda: draft.run_draft(bid_input, bid / "card", provider=provider,
+                                                     on_progress=jobs.progress_for(bid)),
                              sync=app.config["SYNC_JOBS"])
         return redirect(url_for("show_bid", bid_id=bid_id, msg="" if started else "A job is already running."))
 
@@ -607,7 +652,8 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
                 "created": f"{datetime.now():%Y-%m-%d %H:%M}", "provider": provider}
         (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         jobs.start(run, "shortlist",
-                   lambda: shortlist.run_shortlist(paths, provider=provider, out_dir=run / "result"),
+                   lambda: shortlist.run_shortlist(paths, provider=provider, out_dir=run / "result",
+                                                   on_progress=jobs.progress_for(run)),
                    sync=app.config["SYNC_JOBS"])
         return redirect(url_for("show_shortlist", run_id=run_id))
 
@@ -619,7 +665,8 @@ def create_app(data_dir: Path = ROOT / "data", samples_dir: Path = ROOT / "sampl
                   for c in ("sbu2_power", "manual_check", "other_product_line", "not_relevant")}
         return render_template("shortlist.html", active="shortlists",
                                meta=_read_json(run / "meta.json", {"id": run_id}), status=jobs.read_status(run),
-                               step_text=STEP_TEXT["shortlist"], groups=groups,
+                               step_text=STEP_TEXT["shortlist"], elapsed=_elapsed(jobs.read_status(run)),
+                               groups=groups,
                                decisions=_read_json(run / "decisions.json", {}), bids=bids_for_tenders(run_id),
                                total=len(items), msg=request.args.get("msg", ""))
 
@@ -649,25 +696,29 @@ def _bid_steps(s: dict) -> tuple[list[dict], dict]:
     """The bid's five steps, each done / current / todo, and the one next action to show."""
     running, failed = s["status"].get("state") == "running", s["status"].get("state") == "failed"
     step = s["status"].get("step")
+    # A pack made in advance only counts once someone has decided to bid.
+    files_count = s["has_files"] and (bool(s["decision"]) or not s["can_draft"])
     raw = [
         ("Documents", True),
         ("AI summary", s["can_draft"]),
         ("Decision", bool(s["decision"])),
-        ("Reply documents", s["has_files"]),
+        ("Reply documents", files_count),
         ("Done", False),
     ]
     current = next((i for i, (_, done) in enumerate(raw) if not done), len(raw) - 1)
-    if s["has_files"]:
+    if files_count:
         current = 4
     steps = [{"label": label, "state": "done" if i < current else "current" if i == current else "todo"}
              for i, (label, _) in enumerate(raw)]
-    if running:
-        nxt = {"text": STEP_TEXT.get(step, "Working…"), "href": "", "button": ""}
+    if current == 2 and (step == "draft_early" or not running):
+        # Deciding never waits for a pack being made in advance (nor for a failed one).
+        nxt = {"text": "Mahadevan: Read the AI summary and decide: bid or not."
+                       + (" The reply documents are being prepared in advance." if running else ""),
+               "href": "#decide", "button": "Decide"}
+    elif running:
+        nxt = {"text": _step_text(s), "href": "", "button": ""}
     elif failed:
         nxt = {"text": "Something went wrong. Press Try again below.", "href": "#status", "button": "See what happened"}
-    elif current == 2:
-        nxt = {"text": "Mahadevan: Read the AI summary and decide: bid or not.", "href": "#decide",
-               "button": "Decide"}
     elif current == 3:
         nxt = {"text": "Make the reply documents.", "href": "#response", "button": "Make reply documents"}
     elif current == 4:

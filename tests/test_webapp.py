@@ -69,7 +69,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(triage, "run_triage", fake_triage)
     monkeypatch.setattr(draft, "run_draft", fake_draft)
     monkeypatch.setattr(shortlist, "run_shortlist", fake_shortlist)
-    app = webapp.create_app(data_dir=tmp_path / "data", samples_dir=samples, sync_jobs=True,
+    app = webapp.create_app(data_dir=tmp_path / "data", samples_dir=samples, sync_jobs=True, early_packs=False,
                             allowed_hosts={"localhost"})
     return app.test_client(), tmp_path / "data"
 
@@ -412,7 +412,7 @@ def mail_env(tmp_path, monkeypatch):
     monkeypatch.setattr(triage, "run_triage", fake_triage)
     monkeypatch.setattr(draft, "run_draft", fake_draft)
     monkeypatch.setattr(shortlist, "run_shortlist", fake_shortlist)
-    app = webapp.create_app(data_dir=tmp_path / "data", samples_dir=samples, sync_jobs=True,
+    app = webapp.create_app(data_dir=tmp_path / "data", samples_dir=samples, sync_jobs=True, early_packs=False,
                             allowed_hosts={"localhost"}, intake_settings=SETTINGS)
     return app.test_client(), tmp_path / "data"
 
@@ -712,3 +712,122 @@ def test_app_from_env_serves_the_azure_address(tmp_path, monkeypatch):
     assert r.status_code != 403                                    # our own https origin is accepted
     assert client.get("/api/replies", base_url=site).status_code == 401
     assert client.get("/", base_url="https://evil.example").status_code == 400
+
+
+# ---- early packs and progress ----
+
+from bidtriage.web import jobs as jobs_mod
+
+
+@pytest.fixture
+def early_env(tmp_path, monkeypatch):
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    drafts = []
+    monkeypatch.setattr(triage, "run_triage", fake_triage)
+    monkeypatch.setattr(draft, "run_draft", lambda *a, **k: drafts.append(1) or fake_draft(*a, **k))
+    monkeypatch.setattr(shortlist, "run_shortlist", fake_shortlist)
+    app = webapp.create_app(data_dir=tmp_path / "data", samples_dir=samples, sync_jobs=True,
+                            allowed_hosts={"localhost"})
+    return app.test_client(), tmp_path / "data", drafts
+
+
+def _verdict_triage(verdict):
+    def run(path, *, out_dir, **kwargs):
+        fake_triage(path, out_dir=out_dir)
+        a = sample_assessment()
+        a.fit_verdict = verdict
+        (out_dir / "assessment.json").write_text(a.model_dump_json(), encoding="utf-8")
+        return out_dir
+    return run
+
+
+def _bid_dir(data):
+    return next((data / "bids").iterdir())
+
+
+def test_strong_check_starts_early_pack(early_env, monkeypatch):
+    client, data, drafts = early_env
+    monkeypatch.setattr(triage, "run_triage", _verdict_triage("strong"))
+    _new_bid(client)
+    bid = _bid_dir(data)
+    st = jobs_mod.read_status(bid)
+    assert st["step"] == "draft_early" and st["state"] == "done"
+    assert (bid / "card" / "response" / "summary.json").is_file() and drafts == [1]
+
+
+def test_poor_check_does_not_start_pack(early_env, monkeypatch):
+    client, data, drafts = early_env
+    monkeypatch.setattr(triage, "run_triage", _verdict_triage("poor"))
+    _new_bid(client)
+    assert jobs_mod.read_status(_bid_dir(data))["step"] == "triage" and drafts == []
+
+
+def test_early_pack_keeps_decide_step(early_env):
+    client, data, _ = early_env
+    url = _new_bid(client)
+    html = client.get(url).get_data(as_text=True)
+    assert 'class="step current" aria-current="step">Decision' in html
+    assert "made in advance" in html
+    home = client.get("/").get_data(as_text=True)
+    assert 'id="todo-decide"' in home
+
+
+def test_go_after_early_pack_needs_no_new_draft(early_env):
+    client, data, drafts = early_env
+    _new_bid(client)
+    bid = _bid_dir(data)
+    client.post(f"/bids/{bid.name}/decide", data={"decision": "Go"})
+    assert drafts == [1]
+    html = client.get(f"/bids/{bid.name}").get_data(as_text=True)
+    assert 'class="step current" aria-current="step">Done' in html
+
+
+def test_running_early_pack_listed_under_decide(early_env, monkeypatch):
+    client, data, _ = early_env
+    monkeypatch.setattr(triage, "run_triage", _verdict_triage("poor"))
+    _new_bid(client)
+    bid = _bid_dir(data)
+    jobs_mod.write_status(bid, {"state": "running", "step": "draft_early", "started": "2026-11-27 10:00",
+                                "started_at": "2026-11-27T10:00:00"})
+    home = client.get("/").get_data(as_text=True)
+    assert 'id="todo-decide"' in home and 'id="todo-wait"' not in home
+    page = client.get(f"/bids/{bid.name}").get_data(as_text=True)
+    assert "Decide" in page and "in advance" in page
+
+
+def test_progress_detail_on_page(early_env, monkeypatch):
+    client, data, _ = early_env
+    monkeypatch.setattr(triage, "run_triage", _verdict_triage("poor"))
+    _new_bid(client)
+    bid = _bid_dir(data)
+    jobs_mod.write_status(bid, {"state": "running", "step": "draft", "started": "2026-11-27 10:00",
+                                "started_at": "2026-11-27T10:00:00",
+                                "detail": "Writing clause answers: 2 of 4 parts done"})
+    html = client.get(f"/bids/{bid.name}").get_data(as_text=True)
+    assert "Writing clause answers: 2 of 4 parts done" in html
+    assert "running for" in html
+
+
+def test_restart_during_early_pack(early_env, monkeypatch):
+    client, data, drafts = early_env
+    monkeypatch.setattr(triage, "run_triage", _verdict_triage("poor"))
+    _new_bid(client)
+    bid = _bid_dir(data)
+    jobs_mod.write_status(bid, {"state": "running", "step": "draft_early", "started": "2026-11-27 10:00"})
+    jobs_mod.recover([bid])
+    page = client.get(f"/bids/{bid.name}").get_data(as_text=True)
+    assert 'aria-current="step">Decision' in page
+    client.post(f"/bids/{bid.name}/decide", data={"decision": "Go"})
+    assert drafts == [1] and jobs_mod.read_status(bid)["step"] == "draft"
+
+
+def test_go_during_early_pack_says_making_documents(early_env, monkeypatch):
+    client, data, _ = early_env
+    monkeypatch.setattr(triage, "run_triage", _verdict_triage("poor"))
+    _new_bid(client)
+    bid = _bid_dir(data)
+    jobs_mod.write_status(bid, {"state": "running", "step": "draft_early", "started": "2026-11-27 10:00"})
+    client.post(f"/bids/{bid.name}/decide", data={"decision": "Go"})
+    html = client.get(f"/bids/{bid.name}").get_data(as_text=True)
+    assert "Making the reply documents" in html and "in advance" not in html
