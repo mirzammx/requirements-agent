@@ -52,7 +52,7 @@ class PreBidQuery(BaseModel):
     source: str = Field(description=SOURCE)
 
 
-class ResponseDraft(BaseModel):
+class _DraftBase(BaseModel):
     rfq_number: str
     title: str
     buyer_name: str
@@ -60,7 +60,6 @@ class ResponseDraft(BaseModel):
     buyer_contact: str
     due_date: str
     offer_validity_date: str = Field(description="Due date plus the RFQ's validity period, or [[...]] if unknown")
-    sections: list[ComplianceSection] = Field(description="Every clause of the RFQ in its own order")
     compliance_form_title: str = Field(description="Title of the buyer's compliance form, or '' if none")
     compliance_form_rows: list[FormRow] = Field(description="Rows of the buyer's compliance form; empty if none")
     price_schedule_title: str
@@ -68,3 +67,24 @@ class ResponseDraft(BaseModel):
     required_documents: list[RequiredDocument]
     prebid_queries: list[PreBidQuery]
     declarations_needed: list[Literal["mlc", "land_border", "mse"]]
+
+
+class ResponseDraft(_DraftBase):
+    sections: list[ComplianceSection] = Field(description="Every clause of the RFQ in its own order")
+
+
+class SectionPlan(BaseModel):
+    heading: str = Field(description="The RFQ's own section heading, e.g. 'Part-B: Project Requirements'")
+    where: str = Field(description="Where it is, e.g. 'RFQ_TenderDocument.pdf p.9-12, clauses 7.1-7.14'")
+
+
+class DraftOutline(_DraftBase):
+    """Step 1 of drafting: everything except the clause answers, plus the list of sections to answer."""
+    section_plan: list[SectionPlan] = Field(
+        description="Every section of the RFQ that has clauses to answer (including annexure specification "
+                    "tables), in the RFQ's own order")
+
+
+class SectionAnswers(BaseModel):
+    """Step 2 of drafting: the clause answers for some of the sections."""
+    sections: list[ComplianceSection] = Field(description="Only the sections you were asked for, in order")

@@ -78,7 +78,8 @@ def _describe(name: str, count: int | None) -> str:
 
 
 def run_draft(path, card_dir: Path, *, provider: str = "claude", model: str | None = None,
-              effort: str | None = None, from_draft: Path | None = None) -> dict[str, int | None]:
+              effort: str | None = None, from_draft: Path | None = None,
+              on_progress=None) -> dict[str, int | None]:
     """Draft (or re-render) the response pack into card_dir/response; returns file -> placeholder count."""
     effort = effort or ("low" if provider == "gemini" else "high")
     out = Path(card_dir) / "response"
@@ -95,10 +96,12 @@ def run_draft(path, card_dir: Path, *, provider: str = "claude", model: str | No
         blocks, skipped = to_content_blocks(bid.attachments)
         print(f"Drafting response for '{bid.subject}' with {provider}...", file=sys.stderr)
         draft = draft_response(bid, blocks, skipped, assessment, provider=provider, model=model,
-                               effort=effort, profile=profile)
+                               effort=effort, profile=profile, on_progress=on_progress)
         # Save the paid-for draft before anything else can fail.
         out.mkdir(parents=True, exist_ok=True)
         (out / "draft.json").write_text(draft.model_dump_json(indent=2), encoding="utf-8")
+    if on_progress:
+        on_progress("Building the Word and Excel files")
     try:
         return _write_pack(draft, profile, out)
     except (OSError, ValueError) as exc:

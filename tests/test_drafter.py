@@ -26,21 +26,20 @@ def test_user_text_contains_assessment_and_profile():
 
 
 def test_draft_response_applies_guards(monkeypatch):
-    raw = sample_draft()
-    raw.sections = [ComplianceSection(heading="Part-C", clauses=[
-        ClauseResponse(ref="13", requirement="QMS per AS9100", status="complied", response="Complied", source="p.4")])]
-    seen = {}
+    seen = []
+    inner = None
 
     def fake_call(system, blocks, text, schema, **kwargs):
-        seen.update(kwargs, schema=schema, system=system)
-        return raw
+        seen.append({**kwargs, "schema": schema, "system": system})
+        return inner(system, blocks, text, schema, **kwargs)
 
     monkeypatch.setitem(drafter.PROVIDERS, "claude", fake_call)
+    inner = _two_step(_plan(1))
     out = draft_response(BID, [], [], sample_assessment(), provider="claude", today=TODAY, profile=PROFILE)
     assert out.sections[0].clauses[0].status == "review"
-    assert seen["schema"].__name__ == "ResponseDraft"
-    assert seen["model"] == "claude-opus-5-5"
-    assert "never" in seen["system"].lower() and "price" in seen["system"].lower()
+    assert [s["schema"].__name__ for s in seen] == ["DraftOutline", "SectionAnswers"]
+    assert all(s["model"] == "claude-opus-5-5" for s in seen)
+    assert "never" in seen[0]["system"].lower() and "price" in seen[0]["system"].lower()
 
 
 @pytest.fixture
@@ -129,3 +128,89 @@ def test_pack_write_error_message_includes_cause(monkeypatch, bid_and_card):
     monkeypatch.setattr(draft_cli, "build_technical_compliance", locked)
     with pytest.raises(draft_cli.PackWriteError, match="open in Word"):
         draft_cli.run_draft(bid, card)
+
+# ---- two-step drafting: a plan, then up to 4 parallel parts ----
+
+import re
+import threading
+import time
+
+from bidtriage.analyzer import AnalysisError
+from bidtriage.draft_schema import DraftOutline, SectionAnswers, SectionPlan
+from bidtriage.drafter import split_plan
+
+
+def _plan(n):
+    return [SectionPlan(heading=f"Part-{i}", where=f"p.{i}") for i in range(n)]
+
+
+def _outline(plan):
+    data = sample_draft().model_dump()
+    data.pop("sections")
+    return DraftOutline(**data, section_plan=plan)
+
+
+def _two_step(plan, *, calls=None, delay=0.0, fail_on=None, status="complied"):
+    lock = threading.Lock()
+
+    def call(system, blocks, text, schema, **kwargs):
+        if schema is DraftOutline:
+            return _outline(plan)
+        assert schema is SectionAnswers
+        heads = re.findall(r"^- (Part-\d+|the whole RFQ)", text, re.M)
+        with lock:
+            if calls is not None:
+                calls.append(heads)
+        time.sleep(delay)
+        if fail_on and fail_on in heads:
+            raise AnalysisError("Gemini is overloaded")
+        return SectionAnswers(sections=[ComplianceSection(heading=h, clauses=[
+            ClauseResponse(ref="1", requirement="QMS per AS9100", status=status, response="Complied",
+                           source="p.1")]) for h in heads])
+    return call
+
+
+def test_split_plan():
+    assert [len(g) for g in split_plan(_plan(7), 4)] == [2, 2, 2, 1]
+    assert [len(g) for g in split_plan(_plan(2), 4)] == [1, 1]
+    assert split_plan([], 4) == []
+    assert [s.heading for g in split_plan(_plan(9), 4) for s in g] == [f"Part-{i}" for i in range(9)]
+
+
+def test_draft_is_outline_plus_parts_in_order(monkeypatch):
+    monkeypatch.setitem(drafter.PROVIDERS, "claude", _two_step(_plan(6)))
+    out = draft_response(BID, [], [], sample_assessment(), provider="claude", today=TODAY, profile=PROFILE)
+    assert [s.heading for s in out.sections] == [f"Part-{i}" for i in range(6)]
+    assert out.rfq_number == sample_draft().rfq_number
+    assert out.sections[0].clauses[0].status == "review"     # guards still applied (AS9100 not in profile)
+
+
+def test_failing_part_fails_draft(monkeypatch):
+    monkeypatch.setitem(drafter.PROVIDERS, "claude", _two_step(_plan(4), fail_on="Part-2"))
+    with pytest.raises(AnalysisError):
+        draft_response(BID, [], [], sample_assessment(), provider="claude", today=TODAY, profile=PROFILE)
+
+
+def test_empty_plan_still_gets_clauses(monkeypatch):
+    calls = []
+    monkeypatch.setitem(drafter.PROVIDERS, "claude", _two_step([], calls=calls))
+    out = draft_response(BID, [], [], sample_assessment(), provider="claude", today=TODAY, profile=PROFILE)
+    assert calls == [["the whole RFQ"]]
+    assert len(out.sections) == 1
+
+
+def test_parts_run_in_parallel(monkeypatch):
+    monkeypatch.setitem(drafter.PROVIDERS, "claude", _two_step(_plan(4), delay=0.2))
+    start = time.monotonic()
+    draft_response(BID, [], [], sample_assessment(), provider="claude", today=TODAY, profile=PROFILE)
+    assert time.monotonic() - start < 0.6
+
+
+def test_progress_messages(monkeypatch, bid_and_card):
+    bid, card = bid_and_card
+    monkeypatch.setitem(drafter.PROVIDERS, "claude", _two_step(_plan(8)))
+    seen = []
+    draft_cli.run_draft(bid, card, on_progress=seen.append)
+    assert "planning" in seen[0].lower()
+    assert any("4 of 4" in m for m in seen)
+    assert "Building" in seen[-1]
