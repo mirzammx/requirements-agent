@@ -17,6 +17,7 @@ from typing import TypeVar
 import anthropic
 from pydantic import BaseModel, ValidationError
 
+from bidtriage.ai_limit import limited
 from bidtriage.attachments import Skipped
 from bidtriage.models import Bid
 from bidtriage.schema import BidAssessment
@@ -95,6 +96,7 @@ def analyze(bid: Bid, blocks: list[dict], skipped: list[Skipped] | None = None, 
                        client=client, model=model, effort=effort)
 
 
+@limited
 def call_claude(system: str, blocks: list[dict], text: str, schema: type[M], *, client=None,
                 model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT, label: str = "assessment") -> M:
     """One structured Claude call; returns `schema` validated, or raises AnalysisError."""

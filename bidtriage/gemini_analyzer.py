@@ -14,6 +14,7 @@ from pydantic import BaseModel, ValidationError
 
 from bidtriage.analyzer import M, AnalysisError, load_prompts, system_text, user_text
 from bidtriage.attachments import Skipped
+from bidtriage.ai_limit import limited
 from bidtriage.models import Bid
 from bidtriage.schema import BidAssessment
 
@@ -82,6 +83,7 @@ def analyze_gemini(bid: Bid, blocks: list[dict], skipped: list[Skipped] | None =
                        client=client, model=model, effort=effort)
 
 
+@limited
 def call_gemini(system: str, blocks: list[dict], text: str, schema: type[M], *, client=None,
                 model: str = DEFAULT_GEMINI_MODEL, effort: str = "high", label: str = "assessment") -> M:
     """One structured Gemini call; returns `schema` validated, or raises AnalysisError."""
