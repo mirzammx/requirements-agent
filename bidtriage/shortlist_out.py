@@ -13,11 +13,11 @@ from bidtriage.shortlister import Shortlisted
 
 CATEGORY_ORDER = {"sbu2_power": 0, "manual_check": 1, "other_product_line": 2, "not_relevant": 3}
 EXTRA_CSS = """
-.tender{border-left:3px solid var(--ok);padding:8px 12px;margin:8px 0}
+.tender{border-left:2px solid var(--ok);padding:8px 0 8px 14px;margin:6px 0}
 .tender.closed{border-color:var(--line);opacity:.7}.tender .title{font-weight:600}
 .meta{font-size:13px;color:var(--muted)}.urgent{color:var(--high);font-weight:700}
 .tag{display:inline-block;font-size:12px;font-weight:600;margin-left:8px;color:var(--muted)}
-.summary-row{display:flex;gap:12px;flex-wrap:wrap}.stat{border:1px solid var(--line);border-radius:4px;padding:8px 14px}
+.summary-row{display:flex;gap:12px;flex-wrap:wrap}.stat{background:var(--subtle);border-radius:10px;padding:10px 16px}
 .stat b{font-size:20px;display:block}
 """
 

@@ -899,7 +899,7 @@ def test_old_summary_pages_get_the_current_look(env):
     card = next((data / "bids").iterdir()) / "card" / "card.html"
     card.write_text("<html><head><style>.old{color:#6b2fa3}</style></head><body>CARD</body></html>", encoding="utf-8")
     html = client.get(url + "/card").get_data(as_text=True)
-    assert "#6b2fa3" not in html and "CARD" in html and "--accent:#1d4f7c" in html
+    assert "#6b2fa3" not in html and "CARD" in html and "--accent:#0071e3" in html
 
 
 def test_home_drops_the_category_prefix(env):
